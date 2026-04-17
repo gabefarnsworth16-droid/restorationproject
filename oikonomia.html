@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OIKONOMIA</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #111;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            color: white;
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+        }
+        #gameCanvas {
+            background-color: #000;
+            image-rendering: pixelated;
+            box-shadow: 0 0 20px rgba(255,255,255,0.1);
+        }
+        #uiLayer {
+            position: absolute;
+            top: 0; 
+            left: 0; 
+            width: 800px;
+            height: 600px;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+        .btn {
+            pointer-events: auto;
+            background: transparent;
+            color: white;
+            border: 2px solid white;
+            padding: 15px 30px;
+            font-size: 24px;
+            font-family: 'Courier New', Courier, monospace;
+            cursor: pointer;
+            text-transform: uppercase;
+            transition: background 0.2s, color 0.2s;
+        }
+        .btn:hover {
+            background: white;
+            color: black;
+        }
+        #startMenu, #endMenu {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.7);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            flex-direction: column;
+        }
+        #titleText {
+            font-size: 48px;
+            letter-spacing: 10px;
+            margin-bottom: 40px;
+            opacity: 0;
+            transition: opacity 2s;
+        }
+    </style>
+</head>
+<body>
+
+    <div style="position: relative; width: 800px; height: 600px;">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        <div id="uiLayer">
+            <div id="startMenu">
+                <button class="btn" id="startBtn">Start Game</button>
+            </div>
+            <div id="endMenu" style="display: none; background: black;">
+                <div id="titleText">OIKONOMIA</div>
+                <button class="btn" id="replayBtn" style="display: none;">Replay</button>
+            </div>
+        </div>
+    </div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// --- GAME STATE ---
+let state = 'MENU'; 
+let currentRoom = 'LIVING_ROOM';
+let keys = { w: false, a: false, s: false, d: false, enter: false };
+let wasdPromptActive = true;
+
+// Story Flags
+let blueSaved = false;
+let yellowSaved = false;
+let redSaved = false;
+
+// Finale variables
+let finaleKids = [];
+let finaleTimer = 0;
+let finalePhase = 0;
+
+// Player Setup
+let player = {
+    x: 400, y: 500, w: 24, h: 40, speed: 3.5, 
+    shirt: '#fff', pants: '#fff', hair: '#654321',
+    dir: 'down', armExtending: false, armLength: 0, armTarget: null,
+    hugOffset: 0, sitting: false
+};
+
+// Dialogue System
+let dialogue = { active: false, text: "", action: null };
+
+// --- ROOM DATA ---
+let rooms = {};
+function initRooms() {
+    let allSaved = blueSaved && yellowSaved && redSaved;
+    let mainColor = allSaved ? '#fff' : '#4b0082'; // Purple vs White
+    let mainCouch = allSaved ? '#fff' : '#2c3e50'; // Blue couch vs White
+    let mainTable = allSaved ? '#fff' : '#d2b48c'; // Light brown table vs White
+
+    rooms = {
+        LIVING_ROOM: {
+            bg: '#8B4513', walls: [],
+            rugs: [{x: 250, y: 50, w: 300, h: 150, color: '#7f8c8d'}],
+            doors: [
+                {x: 50, y: 0, w: 60, h: 20, dest: 'HALLWAY', destX: 388, destY: 520, color: allSaved ? '#fff' : '#654321', locked: false},
+                {x: 370, y: 580, w: 60, h: 20, dest: 'OUTSIDE', destX: 388, destY: 210, color: allSaved ? '#fff' : '#654321', locked: !allSaved}
+            ],
+            furniture: [
+                {x: 300, y: 70, w: 200, h: 60, color: mainCouch}, // Couch
+                {x: 350, y: 250, w: 100, h: 60, color: mainTable}, // Center Table
+                {x: 700, y: 20, w: 60, h: 60, color: '#d2b48c'}, // Top Right Table
+                {x: 720, y: 30, w: 20, h: 40, color: '#ffff99'}, // Lamp
+                {x: 20, y: 520, w: 60, h: 60, color: '#d2b48c'}, // Bottom Left Table
+                {x: 720, y: 520, w: 60, h: 60, color: '#d2b48c'}, // Bottom Right Table
+            ],
+            flowers: [
+                {x: 50, y: 550, color: mainColor}, 
+                {x: 750, y: 550, color: mainColor}
+            ]
+        },
+        HALLWAY: {
+            bg: '#000', 
+            walls: [ 
+                {x: 0, y: 0, w: 200, h: 600}, 
+                {x: 600, y: 0, w: 200, h: 600}, 
+                {x: 200, y: 150, w: 150, h: 450}, 
+                {x: 450, y: 150, w: 150, h: 450}  
+            ],
+            rugs: [
+                {x: 200, y: 0, w: 400, h: 150, color: '#8B4513'}, 
+                {x: 350, y: 150, w: 100, h: 450, color: '#8B4513'}, 
+                {x: 360, y: 200, w: 80, h: 380, color: allSaved ? '#fff' : '#4b0082'} 
+            ],
+            doors: [
+                {x: 240, y: 0, w: 60, h: 20, dest: 'BEDROOM_BLUE', destX: 388, destY: 520, color: blueSaved ? '#fff' : '#2980b9', locked: allSaved ? false : blueSaved},
+                {x: 370, y: 0, w: 60, h: 20, dest: 'BEDROOM_YELLOW', destX: 388, destY: 520, color: yellowSaved ? '#fff' : '#f1c40f', locked: allSaved ? false : (!blueSaved || yellowSaved)},
+                {x: 500, y: 0, w: 60, h: 20, dest: 'BEDROOM_RED', destX: 388, destY: 520, color: redSaved ? '#fff' : '#c0392b', locked: allSaved ? false : (!yellowSaved || redSaved)},
+                {x: 370, y: 580, w: 60, h: 20, dest: 'LIVING_ROOM', destX: 60, destY: 30, color: allSaved ? '#fff' : '#654321', locked: !allSaved}
+            ],
+            furniture: [], flowers: []
+        },
+        BEDROOM_BLUE: {
+            bg: '#8B4513', walls: [], rugs: [],
+            doors: [{x: 370, y: 580, w: 60, h: 20, dest: 'HALLWAY', destX: 250, destY: 30, color: '#fff', locked: false}],
+            furniture: [
+                {x: 20, y: 20, w: 80, h: 150, color: '#2c3e50'}, // Bed blanket
+                {x: 20, y: 20, w: 80, h: 40, color: '#3498db'}, // Bed sheet
+                {x: 650, y: 200, w: 80, h: 150, color: '#654321'}, // Dresser
+                {x: 600, y: 20, w: 150, h: 80, color: '#d2b48c'}, // Desk
+                {x: 650, y: 100, w: 40, h: 40, color: '#2980b9'}, // Chair
+                {x: 20, y: 500, w: 60, h: 60, color: '#d2b48c'} // Side table
+            ],
+            flowers: [{x: 50, y: 530, color: allSaved ? '#fff' : '#85c1e9'}],
+            npcs: blueSaved ? [] : [{x: 40, y: 60, w: 24, h: 36, shirt: '#2980b9', pants: '#111', hair: '#111', id: 'blueBoy'}]
+        },
+        BEDROOM_YELLOW: {
+            bg: '#8B4513', walls: [],
+            rugs: [{x: 200, y: 150, w: 400, h: 300, color: '#f39c12'}],
+            doors: [{x: 370, y: 580, w: 60, h: 20, dest: 'HALLWAY', destX: 388, destY: 30, color: '#fff', locked: false}],
+            furniture: [
+                {x: 300, y: 20, w: 200, h: 80, color: '#d35400'}, // Bed blanket
+                {x: 300, y: 20, w: 200, h: 40, color: '#f1c40f'}, // Bed sheet
+                {x: 20, y: 200, w: 80, h: 150, color: '#654321'}, // Dresser
+                {x: 650, y: 200, w: 100, h: 150, color: '#d2b48c'}, // Desk
+                {x: 650, y: 450, w: 60, h: 60, color: '#d2b48c'} // Side table
+            ],
+            flowers: [{x: 680, y: 480, color: allSaved ? '#fff' : '#f1c40f'}],
+            npcs: yellowSaved ? [] : [{x: 388, y: 30, w: 24, h: 36, shirt: '#f1c40f', pants: '#111', hair: '#d35400', id: 'yellowGirl', isGirl: true}]
+        },
+        BEDROOM_RED: {
+            bg: '#8B4513', walls: [], rugs: [],
+            doors: [{x: 370, y: 580, w: 60, h: 20, dest: 'HALLWAY', destX: 510, destY: 30, color: '#fff', locked: false}],
+            furniture: [
+                {x: 700, y: 20, w: 80, h: 150, color: '#922b21'}, // Bed blanket
+                {x: 700, y: 20, w: 80, h: 40, color: '#e74c3c'}, // Bed sheet
+                {x: 20, y: 200, w: 80, h: 150, color: '#654321'}, // Dresser
+                {x: 20, y: 20, w: 150, h: 80, color: '#d2b48c'}, // Desk
+                {x: 60, y: 100, w: 40, h: 40, color: '#c0392b'}, // Chair
+                {x: 720, y: 500, w: 60, h: 60, color: '#d2b48c'} // Side table
+            ],
+            flowers: [{x: 750, y: 530, color: allSaved ? '#fff' : '#e74c3c'}],
+            npcs: redSaved ? [] : [{x: 728, y: 60, w: 24, h: 36, shirt: '#c0392b', pants: '#111', hair: '#f1c40f', id: 'redBoy'}]
+        },
+        OUTSIDE: {
+            bg: '#2ecc71', // Grass
+            walls: [{x: 0, y: 0, w: 800, h: 200}], // House boundary
+            rugs: [
+                {x: 300, y: 200, w: 200, h: 400, color: '#d2b48c'}, // Tan path
+                {x: 100, y: 50, w: 600, h: 150, color: '#fff'} // House
+            ],
+            doors: [], furniture: [], flowers: [], npcs: []
+        }
+    };
+}
+
+// Initialize rooms globally so the menu screen can draw the room behind it
+initRooms();
+
+// --- INPUT HANDLING ---
+window.addEventListener('keydown', e => {
+    if (!e.key) return; // safety check
+    if(e.key.toLowerCase() === 'w') { keys.w = true; player.dir = 'up'; }
+    if(e.key.toLowerCase() === 'a') { keys.a = true; player.dir = 'left'; }
+    if(e.key.toLowerCase() === 's') { keys.s = true; player.dir = 'down'; }
+    if(e.key.toLowerCase() === 'd') { keys.d = true; player.dir = 'right'; }
+    
+    if(e.key === 'Enter') {
+        if(state === 'DIALOGUE') {
+            dialogue.active = false;
+            if(dialogue.action) dialogue.action();
+        }
+    }
+    
+    if(['w','a','s','d'].includes(e.key.toLowerCase()) && wasdPromptActive) {
+        wasdPromptActive = false;
+    }
+});
+window.addEventListener('keyup', e => {
+    if (!e.key) return;
+    if(e.key.toLowerCase() === 'w') keys.w = false;
+    if(e.key.toLowerCase() === 'a') keys.a = false;
+    if(e.key.toLowerCase() === 's') keys.s = false;
+    if(e.key.toLowerCase() === 'd') keys.d = false;
+});
+
+// UI Buttons
+document.getElementById('startBtn').addEventListener('click', () => {
+    document.getElementById('startMenu').style.display = 'none';
+    state = 'PLAY';
+});
+document.getElementById('replayBtn').addEventListener('click', () => {
+    document.getElementById('endMenu').style.display = 'none';
+    document.getElementById('replayBtn').style.display = 'none';
+    document.getElementById('titleText').style.opacity = '0';
+    
+    // Reset Game State
+    blueSaved = false; yellowSaved = false; redSaved = false;
+    currentRoom = 'LIVING_ROOM';
+    player.x = 400; player.y = 500; player.dir = 'down';
+    wasdPromptActive = true;
+    finaleKids = [];
+    state = 'MENU';
+    initRooms();
+    document.getElementById('startMenu').style.display = 'flex';
+});
+
+// --- CORE FUNCTIONS ---
+function checkCollision(nx, ny, rect) {
+    return nx < rect.x + rect.w && nx + player.w > rect.x &&
+           ny < rect.y + rect.h && ny + player.h > rect.y;
+}
+
+function movePlayer() {
+    let nx = player.x;
+    let ny = player.y;
+
+    if (keys.w) ny -= player.speed;
+    if (keys.s) ny += player.speed;
+    if (keys.a) nx -= player.speed;
+    if (keys.d) nx += player.speed;
+
+    // Screen bounds
+    if (nx < 0) nx = 0;
+    if (nx + player.w > 800) nx = 800 - player.w;
+    if (ny < 0) ny = 0;
+    if (ny + player.h > 600) ny = 600 - player.h;
+
+    let room = rooms[currentRoom];
+    let collision = false;
+
+    // Wall collision
+    if(room.walls) {
+        for (let w of room.walls) {
+            if (checkCollision(nx, ny, w)) { collision = true; break; }
+        }
+    }
+    // Furniture collision
+    if (!collision && room.furniture) {
+        for (let f of room.furniture) {
+            if (checkCollision(nx, ny, f)) { collision = true; break; }
+        }
+    }
+    // Door transitions
+    if (!collision && room.doors) {
+        for (let d of room.doors) {
+            if (checkCollision(nx, ny, d)) {
+                if (!d.locked) {
+                    currentRoom = d.dest;
+                    player.x = d.destX;
+                    player.y = d.destY;
+                    initRooms(); 
+                    if(currentRoom === 'OUTSIDE') triggerFinale();
+                    return; 
+                } else {
+                    collision = true; 
+                }
+            }
+        }
+    }
+
+    if (!collision) {
+        player.x = nx;
+        player.y = ny;
+    }
+
+    // NPC Interactivity (Distance adjusted for furniture buffers)
+    if (room.npcs) {
+        for (let npc of room.npcs) {
+            let dist = Math.hypot((player.x + player.w/2) - (npc.x + npc.w/2), (player.y + player.h/2) - (npc.y + npc.h/2));
+            if (dist < 100) {
+                if(npc.id === 'blueBoy' && !blueSaved) startDialogue("Give him strength.", triggerBlueCutscene);
+                if(npc.id === 'yellowGirl' && !yellowSaved) startDialogue("Show her who she really is.", triggerYellowCutscene);
+                if(npc.id === 'redBoy' && !redSaved) startDialogue("Tell him you forgive him.", triggerRedCutscene);
+            }
+        }
+    }
+}
+
+function startDialogue(txt, action) {
+    keys.w = keys.a = keys.s = keys.d = false; 
+    state = 'DIALOGUE';
+    dialogue.active = true;
+    dialogue.text = txt;
+    dialogue.action = action;
+}
+
+// --- CUTSCENES ---
+function triggerBlueCutscene() {
+    state = 'CUTSCENE';
+    let npc = rooms['BEDROOM_BLUE'].npcs[0];
+    
+    player.armExtending = true;
+    player.armTarget = {x: npc.x + npc.w/2, y: npc.y + npc.h/2};
+    
+    setTimeout(() => { npc.shirt = '#fff'; }, 2000);
+    setTimeout(() => { 
+        player.armExtending = false; 
+        npcWalkOut(npc, 388, () => {
+            blueSaved = true;
+            initRooms();
+            state = 'PLAY';
+        });
+    }, 3000);
+}
+
+function triggerYellowCutscene() {
+    state = 'CUTSCENE';
+    let npc = rooms['BEDROOM_YELLOW'].npcs[0];
+    
+    player.armExtending = true;
+    player.armTarget = {x: npc.x + npc.w/2, y: npc.y + npc.h/2};
+    
+    setTimeout(() => { npc.shirt = '#fff'; }, 2000);
+    setTimeout(() => { 
+        player.armExtending = false; 
+        npcWalkOut(npc, 388, () => {
+            yellowSaved = true;
+            initRooms();
+            state = 'PLAY';
+        });
+    }, 3000);
+}
+
+function triggerRedCutscene() {
+    state = 'CUTSCENE';
+    let npc = rooms['BEDROOM_RED'].npcs[0];
+    
+    player.x = npc.x - 24;
+    player.y = npc.y;
+    player.sitting = true;
+    
+    setTimeout(() => { npc.crying = true; }, 1000);
+    setTimeout(() => { npc.shirt = '#fff'; }, 3000);
+    setTimeout(() => { 
+        player.sitting = false; 
+        npc.crying = false;
+        
+        // Return player to safe standing coordinate
+        player.x = 660; 
+        
+        rooms['BEDROOM_RED'].flowers[0].color = '#fff'; 
+        
+        npcWalkOut(npc, 388, () => {
+            redSaved = true;
+            initRooms();
+            state = 'PLAY';
+        });
+    }, 4500);
+}
+
+// Pathfinding patch to walk to the center doorway before walking down
+function npcWalkOut(npc, targetX, callback) {
+    let walkInterval = setInterval(() => {
+        let reachedX = false;
+        let reachedY = false;
+        
+        // Move horizontally toward door center first
+        if (Math.abs(npc.x - targetX) > 2) {
+            npc.x += (targetX > npc.x) ? 2 : -2;
+        } else {
+            npc.x = targetX;
+            reachedX = true;
+        }
+        
+        // Once lined up with the doorway, walk straight out
+        if (reachedX) {
+            npc.y += 2;
+            if (npc.y > 600) reachedY = true;
+        }
+        
+        if (reachedX && reachedY) {
+            clearInterval(walkInterval);
+            rooms[currentRoom].npcs = [];
+            callback();
+        }
+    }, 30);
+}
+
+// --- FINALE ---
+function triggerFinale() {
+    state = 'FINALE';
+    finalePhase = 0; // Phase 0 is the new waiting sequence
+    finaleTimer = Date.now();
+    
+    // Spawn them perfectly horizontally aligned at the top of the grass
+    finaleKids.push({x: 350, y: 260, w: 24, h: 36, shirt: '#fff', pants: '#111', hair: '#111', type: 'main'});
+    finaleKids.push({x: 400, y: 260, w: 24, h: 36, shirt: '#fff', pants: '#111', hair: '#d35400', isGirl: true, type: 'main'});
+    finaleKids.push({x: 450, y: 260, w: 24, h: 36, shirt: '#fff', pants: '#111', hair: '#f1c40f', type: 'main'});
+    
+    let colors = ['#e74c3c', '#9b59b6', '#3498db', '#1abc9c', '#f1c40f', '#e67e22', '#34495e', '#ff7979', '#badc58', '#7ed6df', '#e056fd', '#f0932b'];
+    for(let i=0; i<12; i++) {
+        finaleKids.push({
+            x: Math.random() * 700 + 50, 
+            y: Math.random() * 200 + 350, // Confined lower down on the grass
+            w: 24, h: 36, 
+            shirt: colors[i], pants: '#222', hair: '#444', 
+            type: 'other', vx: (Math.random() > 0.5 ? 1 : -1) * 1.5
+        });
+    }
+}
+
+function updateFinale() {
+    // Wander logic for the 12 other children during phases 0 and 1
+    if(finalePhase === 0 || finalePhase === 1) {
+        finaleKids.forEach(k => {
+            if(k.type === 'other') {
+                k.x += k.vx;
+                if(k.x < 0 || k.x > 800 - k.w) k.vx *= -1;
+            }
+        });
+    }
+
+    if(finalePhase === 0) {
+        // Wait 3 full seconds before the children in white start moving
+        if(Date.now() - finaleTimer > 3000) {
+            finalePhase = 1;
+        }
+    } 
+    else if(finalePhase === 1) {
+        let allConverted = true;
+        
+        finaleKids.forEach(k => {
+            if(k.type === 'other' && k.shirt !== '#fff') allConverted = false;
+        });
+        
+        finaleKids.forEach(main => {
+            if(main.type === 'main') {
+                let target = null;
+                let minDist = Infinity;
+                finaleKids.forEach(other => {
+                    if(other.type === 'other' && other.shirt !== '#fff') {
+                        let d = Math.hypot(main.x - other.x, main.y - other.y);
+                        if(d < minDist) { minDist = d; target = other; }
+                    }
+                });
+                
+                if(target) {
+                    let angle = Math.atan2(target.y - main.y, target.x - main.x);
+                    main.x += Math.cos(angle) * 2;
+                    main.y += Math.sin(angle) * 2;
+                    if(minDist < 20) target.shirt = '#fff';
+                }
+            }
+        });
+        
+        if(allConverted) {
+            finalePhase = 2;
+            finaleTimer = Date.now();
+        }
+    } 
+    else if(finalePhase === 2) {
+        if(Date.now() - finaleTimer > 1000) {
+            let reachedCount = 0;
+            finaleKids.forEach(k => {
+                let d = Math.hypot(player.x - k.x, player.y - k.y);
+                if(d > 60) {
+                    let angle = Math.atan2(player.y - k.y, player.x - k.x);
+                    k.x += Math.cos(angle) * 1.5;
+                    k.y += Math.sin(angle) * 1.5;
+                } else {
+                    reachedCount++;
+                }
+            });
+            
+            if(reachedCount === 15) {
+                finalePhase = 3;
+                finaleTimer = Date.now();
+            }
+        }
+    }
+    else if(finalePhase === 3) {
+        if(Date.now() - finaleTimer > 2000) {
+            state = 'ENDING';
+            document.getElementById('endMenu').style.display = 'flex';
+            setTimeout(() => {
+                document.getElementById('titleText').style.opacity = '1';
+                setTimeout(() => {
+                    document.getElementById('titleText').style.display = 'none';
+                    document.getElementById('replayBtn').style.display = 'block';
+                }, 5000);
+            }, 2000);
+            finalePhase = 4;
+        }
+    }
+}
+
+// --- DRAWING ---
+function drawRect(r) {
+    ctx.fillStyle = r.color;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+}
+
+function drawCharacter(c) {
+    ctx.fillStyle = c.shirt || '#fff';
+    ctx.fillRect(c.x, c.y + 12, c.w, c.h - 12);
+    ctx.fillStyle = c.pants || '#fff';
+    ctx.fillRect(c.x, c.y + c.h - 10, c.w, 10);
+    ctx.fillStyle = '#f1c27d'; 
+    ctx.beginPath();
+    ctx.arc(c.x + c.w/2, c.y + 6, 10, 0, Math.PI * 2);
+    ctx.fill();
+    
+    if(c.hair) {
+        ctx.fillStyle = c.hair;
+        ctx.beginPath();
+        ctx.arc(c.x + c.w/2, c.y + 2, 11, Math.PI, 0);
+        ctx.fill();
+        if(c.isGirl) {
+            ctx.fillRect(c.x - 2, c.y + 2, c.w + 4, 18);
+        }
+    } else {
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(c.x + c.w/2, c.y + 6, 10, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}
+
+function drawPlayerSpecifics() {
+    if(player.sitting) {
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(player.x, player.y + 15, player.w + 20, player.h - 15); 
+        ctx.beginPath();
+        ctx.arc(player.x + player.w/2, player.y + 8, 10, 0, Math.PI * 2);
+        ctx.fill();
+    } else {
+        drawCharacter(player);
+    }
+
+    if(player.armExtending && player.armTarget) {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(player.x + player.w/2, player.y + 20);
+        ctx.lineTo(player.armTarget.x, player.armTarget.y);
+        ctx.stroke();
+    }
+}
+
+function drawTears(npc) {
+    if(npc.crying) {
+        ctx.fillStyle = '#3498db';
+        let tearY = npc.y + 10 + (Date.now() % 500) / 50;
+        ctx.beginPath(); ctx.arc(npc.x + 8, tearY, 2, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(npc.x + 16, tearY, 2, 0, Math.PI*2); ctx.fill();
+    }
+}
+
+function render() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    let room = rooms[currentRoom];
+    
+    // Background
+    ctx.fillStyle = room.bg;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    if(room.walls) room.walls.forEach(drawRect);
+    if(room.rugs) room.rugs.forEach(drawRect);
+    if(room.furniture) room.furniture.forEach(drawRect);
+    if(room.doors) room.doors.forEach(drawRect);
+    
+    if(room.flowers) {
+        room.flowers.forEach(f => {
+            ctx.strokeStyle = '#2ecc71'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(f.x + 10, f.y + 20); ctx.lineTo(f.x + 10, f.y + 10); ctx.stroke();
+            ctx.fillStyle = f.color;
+            ctx.beginPath(); ctx.arc(f.x + 10, f.y + 5, 6, 0, Math.PI*2); ctx.fill();
+        });
+    }
+
+    if(room.npcs) {
+        room.npcs.forEach(npc => {
+            drawCharacter(npc);
+            if(npc.crying) drawTears(npc);
+        });
+    }
+
+    if(state === 'FINALE') {
+        finaleKids.forEach(drawCharacter);
+    }
+
+    if (state !== 'ENDING') {
+        drawPlayerSpecifics();
+    }
+
+    if (wasdPromptActive && currentRoom === 'LIVING_ROOM' && state !== 'MENU') {
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        ctx.font = '16px Courier New';
+        ctx.fillText("WASD to move", player.x - 25, player.y - 10);
+    }
+
+    if (dialogue.active) {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(50, 450, 700, 120);
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(50, 450, 700, 120);
+        
+        ctx.fillStyle = '#fff';
+        ctx.font = '24px Courier New';
+        ctx.fillText(dialogue.text, 80, 500);
+        
+        ctx.font = '14px Courier New';
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.fillText("Press Enter", 630, 550);
+    }
+}
+
+// --- MAIN LOOP ---
+function loop() {
+    if (state === 'PLAY' || state === 'FINALE') {
+        movePlayer();
+        if(state === 'FINALE') updateFinale();
+    }
+    render();
+    requestAnimationFrame(loop);
+}
+
+// Start
+requestAnimationFrame(loop);
+
+</script>
+</body>
+</html>
